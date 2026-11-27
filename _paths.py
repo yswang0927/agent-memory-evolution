@@ -16,7 +16,7 @@ from ._constants import (
     STATE_NAME,
 )
 
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 
 # --------------------------------------------------------------------------- #

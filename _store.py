@@ -17,7 +17,7 @@ from ._constants import (
 from ._parsers import parse_frontmatter
 from ._paths import iso_z
 
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 
 # --------------------------------------------------------------------------- #

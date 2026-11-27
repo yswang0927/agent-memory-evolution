@@ -64,7 +64,7 @@ from ._store import (
 from . import prompts
 
 import logging
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 
 # --------------------------------------------------------------------------- #

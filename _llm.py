@@ -32,7 +32,7 @@ from ._store import (
     write_memory_text,
 )
 
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 
 # --------------------------------------------------------------------------- #

@@ -7,15 +7,15 @@ import time
 import unittest
 from pathlib import Path
 
-from memory_evolution._constants import INDEX_NAME, STATE_NAME
-from memory_evolution._paths import (
+from .._constants import INDEX_NAME, STATE_NAME
+from .._paths import (
     estimate_tokens,
     load_state,
     locked,
     resolve_memory_dir,
     save_state,
 )
-from memory_evolution._store import (
+from .._store import (
     build_conversation_prompt,
     build_extract_prompt,
     build_memory_manifest,

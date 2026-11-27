@@ -10,7 +10,7 @@ from typing import Any
 
 from ._constants import MAX_RECORD_MESSAGES
 
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 
 # --------------------------------------------------------------------------- #

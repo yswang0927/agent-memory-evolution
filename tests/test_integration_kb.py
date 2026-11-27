@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory_evolution import (
+from .. import (
     auto_save_memory,
     auto_save_memory_async,
     clear_memory,

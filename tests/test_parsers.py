@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory_evolution._parsers import (
+from .._parsers import (
     clean_content,
     clean_scalar,
     message_id,

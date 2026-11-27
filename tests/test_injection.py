@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory_evolution._injection import (
+from .._injection import (
     add_system_reminder,
     extract_last_user_query,
     find_first_user_message,
@@ -18,7 +18,7 @@ from memory_evolution._injection import (
     neutralize_reminder_block_content,
     neutralize_reminder_boundary_tags,
 )
-from memory_evolution._store import write_memory_text
+from .._store import write_memory_text
 
 
 class TestInjection(unittest.TestCase):

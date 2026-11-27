@@ -25,7 +25,7 @@ from ._store import (
     iter_memory_files,
 )
 
-logger = logging.getLogger("memory_evolution")
+logger = logging.getLogger("memory-evolution")
 
 # --------------------------------------------------------------------------- #
 # compiled patterns

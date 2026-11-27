@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from memory_evolution._constants import INDEX_NAME
-from memory_evolution._llm import (
+from .._constants import INDEX_NAME
+from .._llm import (
     ToolCallUnsupported,
     apply_json_memories,
     chat,
@@ -19,7 +19,7 @@ from memory_evolution._llm import (
     is_retryable_status,
     select_memories,
 )
-from memory_evolution._store import write_memory_text
+from .._store import write_memory_text
 
 
 class TestLLMTools(unittest.TestCase):
