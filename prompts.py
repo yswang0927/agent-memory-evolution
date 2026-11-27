@@ -1,6 +1,5 @@
 """
-Source: 记忆与进化-prompts提取.md (decoded from the Electron bundle).
-Do not edit by hand unless updating the provenance extraction.
+从workbuddy中提取的提示词
 """
 
 # 1. 抽取子代理完整指令 buildExtractPrompt @ 3393923

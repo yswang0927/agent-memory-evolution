@@ -18,7 +18,7 @@ def _defaults() -> tuple[str, str, str]:
 
 def main() -> None:
     default_url, default_model, default_key = _defaults()
-    parser = argparse.ArgumentParser(prog="python -m memory_evolution")
+    parser = argparse.ArgumentParser(prog="python -m agent-memory-evolution")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_save = sub.add_parser("save")
