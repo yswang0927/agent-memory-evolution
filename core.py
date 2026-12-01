@@ -118,10 +118,14 @@ def auto_save_memory(
                 timeout=timeout, max_retries=max_retries, retry_backoff=retry_backoff, stats=stats,
             )
 
-        processed = set(state["processed"])
+        processed_list = list(state["processed"])
+        seen = set(processed_list)
         for rec in records:
-            processed.update(rec["source_ids"])
-        state["processed"] = sorted(processed)
+            for sid in rec["source_ids"]:
+                if sid not in seen:
+                    seen.add(sid)
+                    processed_list.append(sid)
+        state["processed"] = processed_list
         state["runs"].append({
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "records": len(records),

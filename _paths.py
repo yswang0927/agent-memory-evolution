@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import os
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -123,11 +124,28 @@ def load_state(memory_dir: Path) -> dict:
     return {"processed": [], "runs": []}
 
 
+def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """Atomically write *text* to *path* using a same-directory temp file and os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
 def save_state(memory_dir: Path, state: dict) -> None:
     """Write the incremental-processing state to *memory_dir*."""
     _evict_processed(state)
-    (memory_dir / STATE_NAME).write_text(
-        json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+    atomic_write_text(
+        memory_dir / STATE_NAME,
+        json.dumps(state, ensure_ascii=False, indent=2),
     )
 
 

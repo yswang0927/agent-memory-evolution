@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .._constants import INDEX_NAME, STATE_NAME
 from .._paths import (
+    atomic_write_text,
     estimate_tokens,
     load_state,
     locked,
@@ -85,6 +86,36 @@ class TestPathsAndLock(unittest.TestCase):
             self.assertEqual(len(loaded["processed"]), 50000)
             # Ensure oldest 10 were evicted
             self.assertEqual(loaded["processed"][0], "id-10")
+
+    def test_atomic_write_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sub" / "file.txt"
+            atomic_write_text(target, "hello atomic")
+            self.assertEqual(target.read_text(encoding="utf-8"), "hello atomic")
+            # Ensure no leftover temp files
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["file.txt"])
+
+    def test_auto_save_preserves_processed_order(self):
+        import json
+        from unittest.mock import patch
+        from ..core import auto_save_memory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            mem_dir = Path(tmp) / "mem"
+            data_dir.mkdir()
+            (data_dir / "conv.json").write_text(json.dumps({
+                "messages": [
+                    {"id": "z-first", "role": "user", "content": "hi"},
+                    {"id": "a-second", "role": "assistant", "content": "hello"},
+                ]
+            }), encoding="utf-8")
+
+            with patch("memory_evolution.core.extract_with_tools", return_value={"turns": 1, "tool_writes": [], "index_entries": 0}):
+                auto_save_memory(data_dir, "http://mock", "model", "key", memory_dir=mem_dir)
+
+            state = load_state(mem_dir)
+            self.assertEqual(state["processed"], ["z-first", "a-second"])
 
 
 class TestStore(unittest.TestCase):

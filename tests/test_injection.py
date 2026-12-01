@@ -120,6 +120,15 @@ class TestInjection(unittest.TestCase):
             self.assertEqual(result["temperature"], 0.7)
             self.assertIn('<system-reminder data-role="memory">', result["messages"][0]["content"][0]["text"])
 
+    def test_inject_memory_does_not_mutate_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = {
+                "model": "gpt-4o",
+                "messages": [{"role": "user", "content": "write code"}],
+            }
+            inject_memory(payload, memory_dir=tmp)
+            self.assertEqual(payload["messages"], [{"role": "user", "content": "write code"}])
+
 
 if __name__ == "__main__":
     unittest.main()

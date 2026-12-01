@@ -22,6 +22,7 @@ from ._constants import (
     MAX_RETRY_WAIT,
 )
 from ._parsers import parse_json_array
+from ._paths import atomic_write_text
 from ._store import (
     build_conversation_prompt,
     build_extract_prompt,
@@ -265,7 +266,7 @@ def execute_tool(
         old, new = str(args.get("old_string") or ""), str(args.get("new_string") or "")
         if old not in text:
             return "ERROR: old_string not found"
-        target.write_text(text.replace(old, new, 1), encoding="utf-8")
+        atomic_write_text(target, text.replace(old, new, 1))
         normalize_memory_file(target)
         written.append(rel.as_posix())
         return f"OK: edited {rel.as_posix()}"
@@ -329,7 +330,7 @@ def extract_with_tools(
         final_text = "(turn budget exhausted)"
 
     if not written and final_text and final_text.strip().startswith("["):
-        apply_json_memories(final_text, memory_dir)
+        written = apply_json_memories(final_text, memory_dir)
     count = rebuild_memory_index(memory_dir)
     result = {"turns": turns, "tool_writes": written, "index_entries": count, "final_text": final_text[:500]}
     if stats is not None:

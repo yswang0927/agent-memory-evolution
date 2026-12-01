@@ -140,6 +140,27 @@ class TestLLMExtractionFlow(unittest.TestCase):
             selected = select_memories("query", Path(tmp), "http://mock", "model", "key")
             self.assertEqual(selected, ["user_role.md", "topics/auth.md"])
 
+    @patch("memory_evolution._llm.chat")
+    def test_extract_with_tools_json_fallback_records_writes(self, mock_chat):
+        mock_chat.return_value = {
+            "content": json.dumps([
+                {
+                    "filename": "user_lang.md",
+                    "name": "Language",
+                    "description": "Prefers Python",
+                    "type": "user",
+                    "content": "Uses Python 3.12",
+                }
+            ]),
+            "tool_calls": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            mem_dir = Path(tmp)
+            records = [{"file": "c.md", "messages": [{"role": "user", "content": "I use Python 3.12"}]}]
+            res = extract_with_tools(records, mem_dir, mem_dir, "http://mock", "model", "key", 5)
+            self.assertEqual(res["tool_writes"], ["user_lang.md"])
+            self.assertTrue((mem_dir / "user_lang.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ from ._constants import (
     MAX_RECORD_MESSAGES,
 )
 from ._parsers import parse_frontmatter
-from ._paths import iso_z
+from ._paths import atomic_write_text, iso_z
 
 logger = logging.getLogger("memory-evolution")
 
@@ -45,12 +45,18 @@ def frontmatter_of(text: str) -> dict:
 
 def iter_memory_files(memory_dir: Path) -> list[Path]:
     """Return memory markdown files sorted by mtime, most recent first."""
-    files = []
+    if not memory_dir.exists():
+        return []
+    entries: list[tuple[float, Path]] = []
     for path in memory_dir.rglob("*.md"):
         if path.name == INDEX_NAME or path.name.startswith("."):
             continue
-        files.append(path)
-    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+        try:
+            entries.append((path.stat().st_mtime, path))
+        except FileNotFoundError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
+    return [path for _, path in entries]
 
 
 # --------------------------------------------------------------------------- #
@@ -61,11 +67,15 @@ def build_memory_manifest(memory_dir: Path) -> list[str]:
     """Build a summary manifest of existing memory files."""
     lines = []
     for path in iter_memory_files(memory_dir)[:MAX_MANIFEST_FILES]:
-        text = path.read_text(encoding="utf-8", errors="replace")[:MAX_MANIFEST_BYTES]
+        try:
+            mtime = path.stat().st_mtime
+            text = path.read_text(encoding="utf-8", errors="replace")[:MAX_MANIFEST_BYTES]
+        except FileNotFoundError:
+            continue
         meta = frontmatter_of(text)
         description = meta.get("description") or meta.get("name") or path.stem
         rel = path.relative_to(memory_dir).as_posix()
-        lines.append(f"[{rel} ({iso_z(path.stat().st_mtime)}): {description}]")
+        lines.append(f"[{rel} ({iso_z(mtime)}): {description}]")
     return lines
 
 
@@ -98,11 +108,8 @@ def build_conversation_prompt(records: list[dict]) -> str:
 # memory file normalization / write
 # --------------------------------------------------------------------------- #
 
-def normalize_memory_file(path: Path) -> None:
-    """Ensure *path* has consistent frontmatter format."""
-    if path.name == INDEX_NAME:
-        return
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _format_memory_text(path: Path, text: str) -> str:
+    """Return *text* normalized with consistent frontmatter for *path*."""
     meta, body_lines = parse_frontmatter(text)
     if not meta:
         body_lines = text.splitlines()
@@ -121,20 +128,35 @@ def normalize_memory_file(path: Path) -> None:
         "---",
         "",
     ])
-    path.write_text(fm + body + "\n", encoding="utf-8")
+    return fm + body + "\n"
+
+
+def normalize_memory_file(path: Path) -> None:
+    """Ensure *path* has consistent frontmatter format."""
+    if path.name == INDEX_NAME:
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    atomic_write_text(path, _format_memory_text(path, text))
 
 
 def rebuild_memory_index(memory_dir: Path) -> int:
     """Rebuild the ``MEMORY.md`` index from memory files on disk."""
     entries = []
     for path in iter_memory_files(memory_dir):
-        meta = frontmatter_of(path.read_text(encoding="utf-8", errors="replace"))
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            continue
+        meta = frontmatter_of(text)
         name = meta.get("name") or path.stem
         description = meta.get("description") or ""
         rel = path.relative_to(memory_dir).as_posix()
         line = f"- [{name}]({rel}) — {description}"
         entries.append(line[:150])
-    (memory_dir / INDEX_NAME).write_text("\n".join(entries) + ("\n" if entries else ""), encoding="utf-8")
+    atomic_write_text(
+        memory_dir / INDEX_NAME,
+        "\n".join(entries) + ("\n" if entries else ""),
+    )
     return len(entries)
 
 
@@ -148,7 +170,5 @@ def write_memory_text(memory_dir: Path, relative_path: str, content: str) -> str
         return f"ERROR: write outside memory directory is forbidden: {relative_path}"
     if target.suffix.lower() != ".md":
         return f"ERROR: only .md files are accepted: {relative_path}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content.rstrip() + "\n", encoding="utf-8")
-    normalize_memory_file(target)
+    atomic_write_text(target, _format_memory_text(target, content.rstrip() + "\n"))
     return f"OK: wrote {rel.as_posix()}"

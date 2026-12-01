@@ -1,6 +1,8 @@
 """Context injection: insert memory reminders into LLM conversation bodies."""
 from __future__ import annotations
 
+import contextlib
+import copy
 import json
 import logging
 import os
@@ -15,9 +17,10 @@ from ._constants import (
     DEFAULT_RETRY_BACKOFF,
     MAX_INDEX_LINES,
     MAX_INJECT_CHARS,
+    STATE_NAME,
 )
 from ._llm import select_memories
-from ._paths import estimate_tokens, resolve_memory_dir
+from ._paths import estimate_tokens, locked, resolve_memory_dir
 from ._store import (
     INDEX_NAME,
     build_memory_manifest,
@@ -229,35 +232,43 @@ def get_memory(
     followed by the MEMORY.md index and (optionally) the memory bodies.
     """
     root = resolve_memory_dir(memory_dir)
-    index_path = root / INDEX_NAME
-    index_text = index_path.read_text(encoding="utf-8", errors="replace").strip() if index_path.exists() else ""
-    if not index_text:
-        index_text = "(currently empty — create it when you first save a memory)"
-    index_text = "\n".join(index_text.splitlines()[:max_index_lines])
 
-    if legacy:
-        scope = "Scope: project-local memory for this working directory."
-        text = prompts.LEGACY_MEMORY_PROMPT_TEMPLATE
-        text = text.replace("<memoryDir>", str(root)).replace("<scope description>", scope)
-        text = text.replace('<MEMORY.md 内容；文件为空时为 "(currently empty — create it when you first save a memory)">', index_text)
-        if snapshot_status == "initialized":
-            text += "\nYour memory was just initialized from the project's shared snapshot."
-        elif snapshot_status == "pending-update" and snapshot_dir:
-            text += f"\nA newer project memory snapshot exists at {snapshot_dir}; review it and merge anything useful into your memory."
-    else:
-        text = prompts.TYPED_MEMORY_PROMPT_TEMPLATE
-        text = text.replace("<displayName>", "Memory").replace("<memoryDir>", str(root))
-        text += "\n\n## MEMORY.md\n" + index_text
+    wanted: set[str] | None = None
+    if include_files and query and llm_url and llm_model:
+        try:
+            wanted = set(select_memories(
+                query, root, llm_url, llm_model, llm_key or "",
+                timeout=timeout, max_retries=max_retries,
+                retry_backoff=retry_backoff, stats=stats,
+            ))
+        except Exception as exc:
+            logger.warning("memory selection failed, keeping full index: %s", exc)
 
-    if include_files:
-        selected = iter_memory_files(root)
-        if query and llm_url and llm_model:
-            try:
-                wanted = set(select_memories(
-                    query, root, llm_url, llm_model, llm_key or "",
-                    timeout=timeout, max_retries=max_retries,
-                    retry_backoff=retry_backoff, stats=stats,
-                ))
+    lock_ctx = locked(root / STATE_NAME) if root.exists() else contextlib.nullcontext()
+    with lock_ctx:
+        index_path = root / INDEX_NAME
+        index_text = index_path.read_text(encoding="utf-8", errors="replace").strip() if index_path.exists() else ""
+        if not index_text:
+            index_text = "(currently empty — create it when you first save a memory)"
+        index_text = "\n".join(index_text.splitlines()[:max_index_lines])
+
+        if legacy:
+            scope = "Scope: project-local memory for this working directory."
+            text = prompts.LEGACY_MEMORY_PROMPT_TEMPLATE
+            text = text.replace("<memoryDir>", str(root)).replace("<scope description>", scope)
+            text = text.replace('<MEMORY.md 内容；文件为空时为 "(currently empty — create it when you first save a memory)">', index_text)
+            if snapshot_status == "initialized":
+                text += "\nYour memory was just initialized from the project's shared snapshot."
+            elif snapshot_status == "pending-update" and snapshot_dir:
+                text += f"\nA newer project memory snapshot exists at {snapshot_dir}; review it and merge anything useful into your memory."
+        else:
+            text = prompts.TYPED_MEMORY_PROMPT_TEMPLATE
+            text = text.replace("<displayName>", "Memory").replace("<memoryDir>", str(root))
+            text += "\n\n## MEMORY.md\n" + index_text
+
+        if include_files:
+            selected = iter_memory_files(root)
+            if wanted is not None:
                 matched = [
                     p for p in selected
                     if p.relative_to(root).as_posix() in wanted
@@ -268,33 +279,34 @@ def get_memory(
                     selected = matched
                 else:
                     logger.warning("memory selector matched no files; keeping full index")
-            except Exception as exc:
-                logger.warning("memory selection failed, keeping full index: %s", exc)
 
-        def cost(value: str) -> int:
-            return estimate_tokens(value) if max_tokens is not None else len(value)
+            def cost(value: str) -> int:
+                return estimate_tokens(value) if max_tokens is not None else len(value)
 
-        budget = ((max_tokens - estimate_tokens(text)) if max_tokens is not None
-                  else (max_chars - len(text)))
-        if budget <= 0 and max_tokens is not None:
-            logger.warning("base memory prompt alone exceeds max_tokens=%d (%d tokens)",
-                           max_tokens, estimate_tokens(text))
-        for path in selected:
-            if budget <= 0:
-                break
-            rel = path.relative_to(root).as_posix()
-            body = path.read_text(encoding="utf-8", errors="replace").strip()
-            days = int((datetime.now(timezone.utc).timestamp() - path.stat().st_mtime) // 86400)
-            section = f"\n\n### {rel}\n{body}"
-            if days >= 1:
-                section += "\n\n" + prompts.FRESHNESS_REMINDER_TEMPLATE.replace("<N>", str(days))
-            size = cost(section)
-            if size > budget:
-                logger.warning("skipping memory file %s: %d > %d remaining budget (whole-file drop)",
-                               rel, size, budget)
-                continue
-            text += section
-            budget -= size
+            budget = ((max_tokens - estimate_tokens(text)) if max_tokens is not None
+                      else (max_chars - len(text)))
+            if budget <= 0 and max_tokens is not None:
+                logger.warning("base memory prompt alone exceeds max_tokens=%d (%d tokens)",
+                               max_tokens, estimate_tokens(text))
+            for path in selected:
+                if budget <= 0:
+                    break
+                rel = path.relative_to(root).as_posix()
+                try:
+                    body = path.read_text(encoding="utf-8", errors="replace").strip()
+                    days = int((datetime.now(timezone.utc).timestamp() - path.stat().st_mtime) // 86400)
+                except FileNotFoundError:
+                    continue
+                section = f"\n\n### {rel}\n{body}"
+                if days >= 1:
+                    section += "\n\n" + prompts.FRESHNESS_REMINDER_TEMPLATE.replace("<N>", str(days))
+                size = cost(section)
+                if size > budget:
+                    logger.warning("skipping memory file %s: %d > %d remaining budget (whole-file drop)",
+                                   rel, size, budget)
+                    continue
+                text += section
+                budget -= size
 
     if wrap:
         return f'<system-reminder data-role="memory">\n{text}\n</system-reminder>'
@@ -340,23 +352,28 @@ def build_relevant_memories_block(
     parts: list[str] = []
     budget = ((max_tokens - estimate_tokens(header)) if max_tokens is not None
               else (max_chars - len(header)))
-    for path in iter_memory_files(root):
-        if budget <= 0:
-            break
-        rel = path.relative_to(root).as_posix()
-        if not (rel in wanted or path.name in wanted or path.stem in wanted):
-            continue
-        label, days = relative_age(path)
-        body = path.read_text(encoding="utf-8", errors="replace").strip()
-        section = f"### {path.name} ({label})\n\n{body}"
-        if days >= 1:
-            section += "\n\n> " + prompts.FRESHNESS_REMINDER_TEMPLATE.replace("<N>", str(days))
-        size = cost(section)
-        if size > budget:
-            logger.warning("skipping relevant memory %s: %d > %d remaining budget", rel, size, budget)
-            continue
-        parts.append(section)
-        budget -= size
+    lock_ctx = locked(root / STATE_NAME) if root.exists() else contextlib.nullcontext()
+    with lock_ctx:
+        for path in iter_memory_files(root):
+            if budget <= 0:
+                break
+            rel = path.relative_to(root).as_posix()
+            if not (rel in wanted or path.name in wanted or path.stem in wanted):
+                continue
+            try:
+                label, days = relative_age(path)
+                body = path.read_text(encoding="utf-8", errors="replace").strip()
+            except FileNotFoundError:
+                continue
+            section = f"### {path.name} ({label})\n\n{body}"
+            if days >= 1:
+                section += "\n\n> " + prompts.FRESHNESS_REMINDER_TEMPLATE.replace("<N>", str(days))
+            size = cost(section)
+            if size > budget:
+                logger.warning("skipping relevant memory %s: %d > %d remaining budget", rel, size, budget)
+                continue
+            parts.append(section)
+            budget -= size
     if not parts:
         return ""
     joined = "\n\n---\n\n".join(parts)
@@ -398,7 +415,7 @@ def inject_memory_messages(
         except Exception as exc:
             raise ValueError(f"input_json_text is not valid JSON: {exc}") from exc
     else:
-        data = input_json_text
+        data = copy.deepcopy(input_json_text)
     if isinstance(data, dict):
         container = data
         messages = data.get("messages")
